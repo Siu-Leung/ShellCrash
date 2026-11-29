@@ -44,7 +44,7 @@
 ## 安装指南
 
 > [!IMPORTANT]
-> 请以 `root` 用户执行安装。以下命令默认开启严格的 TLS 证书校验（仅在缺少根证书的老旧设备上，才建议临时通过 `SKIP_CERT=1` 放行）。
+> 请以 `root` 用户执行安装（启动后第一步可选择 `1) 简体中文` / `2) English`）。以下命令默认开启严格的 TLS 证书校验（仅在缺少根证书的老旧设备上，才建议临时通过 `SKIP_CERT=1` 放行）。
 
 ### 标准 Linux / 路由器一键安装
 
@@ -85,7 +85,7 @@ export url='https://cdn.jsdelivr.net/gh/Siu-Leung/ShellCrash@dev' \
 ### Docker 与离线安装
 
 - **Docker**：克隆本仓库 `dev` 分支后使用本地 `Dockerfile` 与 `docker/compose.yml` 自构建运行，详见 [docker/README.md](docker/README.md)。
-- **本地离线安装**：从本仓库 `dev` 或 `update` 分支下载 `ShellCrash.tar.gz`，上传至目标设备 `/tmp/` 目录后解压并运行 `init.sh` 完成初始化。
+- **本地离线安装**：从本仓库 `dev` 或 `update` 分支下载 `ShellCrash.tar.gz` 上传至目标设备 `/tmp/`，执行 `mkdir -p /tmp/SC_tmp && tar -zxf /tmp/ShellCrash.tar.gz -C /tmp/SC_tmp && sh /tmp/SC_tmp/init.sh` 完成初始化。
 
 ## 快速上手
 

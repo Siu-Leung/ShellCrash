@@ -1,13 +1,28 @@
 #!/bin/sh
 # Copyright (C) Juewuy
 
-[ -f /tmp/SC_tmp/libs/check_dir_avail.sh ] && . /tmp/SC_tmp/libs/check_dir_avail.sh
+_scd_base="${CRASHDIR:-/tmp/SC_tmp}"
+[ -f "$_scd_base/libs/check_dir_avail.sh" ] && . "$_scd_base/libs/check_dir_avail.sh"
+if ! type comp_box >/dev/null 2>&1; then
+    [ -f "$_scd_base/menus/tui_layout.sh" ] && . "$_scd_base/menus/tui_layout.sh"
+    [ -f "$_scd_base/menus/common.sh" ] && . "$_scd_base/menus/common.sh"
+fi
 
 if [ -n "$CRASHDIR" ] && [ -s "$CRASHDIR/libs/i18n.sh" ]; then
     . "$CRASHDIR/libs/i18n.sh"
     load_lang set_crashdir
-elif [ -n "$language" ] && [ -s "/tmp/SC_tmp/lang/$language/set_crashdir.lang" ]; then
-    . "/tmp/SC_tmp/lang/$language/set_crashdir.lang"
+else
+    case "$language" in
+    chs | en) ;;
+    *)
+        comp_box "1) 简体中文" \
+            "2) English"
+        printf '请选择语言 / Please choose language [1/2] (默认/Default: 1) > '
+        read -r _scd_lang
+        [ "$_scd_lang" = "2" ] && language=en || language=chs
+        ;;
+    esac
+    [ -s "$_scd_base/lang/$language/set_crashdir.lang" ] && . "$_scd_base/lang/$language/set_crashdir.lang"
 fi
 
 set_usb_dir() {

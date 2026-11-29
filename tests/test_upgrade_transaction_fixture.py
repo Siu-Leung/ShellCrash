@@ -41,7 +41,7 @@ def setup(base, name, running=True):
     put(i / 'start.sh', '''#!/bin/sh
 printf 'old %s\\n' "$1" >> "$LAB/events"
 case "$1" in
- stop) [ "$KILL_STOP" = 1 ] && { printf 0 > "$LAB/state"; kill -KILL "$PPID"; }; [ "$STOP_FAIL" = 1 ] && exit 1; printf 0 > "$LAB/state";;
+ stop) [ "$KILL_STOP" = 1 ] && { printf 0 > "$LAB/state"; kill -KILL "$PPID"; exit 0; }; [ "$STOP_FAIL" = 1 ] && exit 1; printf 0 > "$LAB/state";;
  start) [ "$OLD_FAIL" = 1 ] && exit 1; printf 1 > "$LAB/state";;
 esac
 exit 0

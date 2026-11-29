@@ -114,7 +114,13 @@ forwhat() {
 # 新手引导
 userguide() {
 
-	select_lang
+    if [ -s "$CRASHDIR/configs/i18n.cfg" ]; then
+        load_lang menu
+        load_lang common
+        load_lang userguide
+    else
+        select_lang
+    fi
     
     forwhat
 

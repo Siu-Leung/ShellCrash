@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="README_CN.md">简体中文</a> | English | <a href="SECURITY_HARDENING.md">Security Audit &amp; Hardening</a> | <a href="docker/README.md">Docker Guide</a>
+  <strong><a href="README_CN.md">👉 简体中文文档 (README_CN.md)</a></strong> | <strong>English</strong> | <a href="SECURITY_HARDENING.md">Security Audit &amp; Hardening</a> | <a href="docker/README.md">Docker Guide</a>
 </p>
 
 ## Project Architecture & Branches
@@ -44,7 +44,7 @@ This project is an independently maintained, zero-trust hardened edition of Shel
 ## Installation
 
 > [!IMPORTANT]
-> Run as `root`. Strict TLS certificate verification is enabled by default (only set `SKIP_CERT=1` temporarily on legacy devices missing CA root certificates).
+> Run as `root`. Both `install.sh` and `install_en.sh` prompt for language (`1) 简体中文` / `2) English`) as Step 1. Strict TLS certificate verification is enabled by default (only set `SKIP_CERT=1` temporarily on legacy devices missing CA root certificates).
 
 ### Standard Linux / Router
 
@@ -85,7 +85,7 @@ export url='https://cdn.jsdelivr.net/gh/Siu-Leung/ShellCrash@dev' \
 ### Docker & Offline Installation
 
 - **Docker**: Clone the `dev` branch of this repository and build locally using `Dockerfile` and `docker/compose.yml`. See [docker/README.md](docker/README.md).
-- **Offline**: Download `ShellCrash.tar.gz` from the `dev` or `update` branch, extract it on the target host, and run `init.sh`.
+- **Offline**: Download `ShellCrash.tar.gz` from the `dev` or `update` branch to `/tmp/`, then run `mkdir -p /tmp/SC_tmp && tar -zxf /tmp/ShellCrash.tar.gz -C /tmp/SC_tmp && sh /tmp/SC_tmp/init.sh`.
 
 ## Quick Start
 

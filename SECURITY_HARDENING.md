@@ -140,3 +140,10 @@ for t in tests/test_*.sh tests/clash_geodata.sh; do sh "$t" || exit 1; done  # �
 
 - 验证：新增 4 套回归（`test_panel_uclient.sh`、`test_upgrade_transaction.sh`、`test_b64_regressions.sh`、`test_service_template.sh`），全量 **21 套**离线回归、`real_core_matrix.sh`（含相对路径传参，ARM64 Mihomo / Sing-Box / Sing-BoxR）与双 Shell 语法检查通过；使用 OpenWrt 22.03.7 / 23.05.5 官方 rootfs 用户态工具（`uclient-fetch`、`ucode`、`busybox`）实测面板 GET/PUT/Bearer/chunked 与 Base64 有无 `fs` 模块场景。
 - 已知边界：POSIX shell 升级事务不含跨目录 `fsync`，不能保证突然断电持久化；正在运行中的旧版升级代码需升级完成后新逻辑才生效；真实 systemd 宿主、真实 OpenWrt 硬件 `procd`/防火墙/透明代理未在离线测试中直接执行。
+
+## 1.9.7-hardened.10：安装第一步语言选择与离线安装目录中文修复
+
+| 问题 | 修复 |
+|---|---|
+| 从仓库英文首页运行 `install_en.sh` 时全程硬编码英文，安装目录选择无中文；而离线解压至 `/tmp/SC_tmp` 运行 `init.sh` 时，`set_crashdir.sh` 未加载 `tui_layout.sh`/`common.sh` 且因 `$language` 为空跳过 `set_crashdir.lang`，导致安装目录选项空白 | `install.sh`、`install_en.sh` 与 `scripts/menus/set_crashdir.sh` 统一将**第一步**改为选择语言（`1) 简体中文` / `2) English`，亦支持环境变量 `language=chs\|en` 预置），选定后全程按所选语言显示安装目录、别名与提示并写入 `configs/i18n.cfg`；`set_crashdir.sh` 补齐离线阶段 TUI 函数与语言包加载；`userguide.sh` 在 `configs/i18n.cfg` 已存在时直接复用，不再重复询问语言 |
+| 仓库主页中文文档入口不够醒目，`update` 分支未同步 `README_CN.md`，`error_down` 链接末尾缺少颜色复位 | `README.md` 顶部加粗突出 `README_CN.md` 入口并补全 `/tmp/SC_tmp` 离线安装命令；`bin_update.yml` 同步 `README.md` / `README_CN.md` / `LICENSE.txt` 至 `update` 分支；`install.sh` / `install_en.sh` 链接末尾补齐 `\033[0m` |

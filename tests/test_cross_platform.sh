@@ -185,6 +185,51 @@ else
     fail "test_webget_curl_exit.sh：在自定义 TMPDIR 下失败"
 fi
 
+echo "== 7. 安装第一步语言选择与安装目录中英文显示 =="
+# 构造无需联网的伪 curl（拦截 /version 返回版本号），输入：语言选择 -> 非 root 继续(1) -> 0 退出目录选择
+FAKE_DL="$SANDBOX/fakedl"
+mkdir -p "$FAKE_DL"
+cat >"$FAKE_DL/curl" <<'EOF'
+#!/bin/sh
+[ "$1" = --version ] && { echo "curl 8.0"; exit 0; }
+out=""
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
+[ -n "$out" ] && echo "1.9.7-hardened.10" >"$out"
+printf '200'
+EOF
+chmod +x "$FAKE_DL/curl"
+
+# 运行英文入口 install_en.sh 但第一步选 1（简体中文），验证安装目录出现中文选项
+_out_cn=$(printf '1\n1\n0\n' | PATH="$FAKE_DL:$PATH" USER=nonroot CRASHDIR="" language="" sh "$ROOT/install_en.sh" 2>&1 || true)
+if echo "$_out_cn" | grep -q '请选择语言' && echo "$_out_cn" | grep -q '在.*/etc目录.*下安装'; then
+    pass "install_en.sh：第一步选 1(简体中文) 后安装目录完整显示中文"
+else
+    fail "install_en.sh 选中文后安装目录未显示中文: $_out_cn"
+fi
+
+# 运行中文入口 install.sh 但第一步选 2（English），验证安装目录切换为英文选项
+_out_en=$(printf '2\n1\n0\n' | PATH="$FAKE_DL:$PATH" USER=nonroot CRASHDIR="" language="" sh "$ROOT/install.sh" 2>&1 || true)
+if echo "$_out_en" | grep -q 'Please choose language' && echo "$_out_en" | grep -q 'Install in .*/etc'; then
+    pass "install.sh：第一步选 2(English) 后安装目录完整显示英文"
+else
+    fail "install.sh 选英文后安装目录未切换英文: $_out_en"
+fi
+
+# 模拟本地离线安装（解压到模拟 SC_tmp 目录、CRASHDIR 与 language 均为空），验证加载 TUI 与中文目录文案
+SC_OFF="$SANDBOX/SC_tmp"
+cp -a "$ROOT/scripts" "$SC_OFF"
+sed "s|/tmp/SC_tmp|$SC_OFF|g" "$ROOT/scripts/menus/set_crashdir.sh" >"$SC_OFF/menus/set_crashdir.sh"
+_out_off=$(printf '1\n0\n' | CRASHDIR="" language="" sh -c '. "$1/menus/set_crashdir.sh"; set_crashdir' _ "$SC_OFF" 2>&1 || true)
+if echo "$_out_off" | grep -q '请选择语言' && echo "$_out_off" | grep -q '在.*/etc目录.*下安装'; then
+    pass "set_crashdir.sh：离线安装无预设环境变量时第一步选中文并正常渲染安装目录"
+else
+    fail "set_crashdir.sh 离线安装中文目录渲染失败: $_out_off"
+fi
+
+grep -q 'if \[ -s "\$CRASHDIR/configs/i18n.cfg" \]' "$ROOT/scripts/menus/userguide.sh" &&
+    pass "userguide.sh：安装阶段已选语言时不再重复弹出语言选择" ||
+    fail "userguide.sh：未复用安装阶段已保存的 i18n.cfg"
+
 echo
 if [ "$failures" -gt 0 ]; then
     echo "test_cross_platform: $failures 项失败"

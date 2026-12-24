@@ -45,7 +45,9 @@ done
 # 同步根目录版本号
 [ -f version ] && cp -p version "$STAGE/version"
 
-# 干净重新打包（无 ./ 前缀，条目排序以保持可复现）
-( cd "$STAGE" && find . -mindepth 1 | sed 's#^\./##' | sort | tar --no-recursion -czf "$OLDPWD/ShellCrash.tar.gz" -T - )
+# 干净重新打包（无 ./ 前缀，条目排序并归零属主 0:0，便于可复现与非特权容器解包）
+TAR_OWNER_OPTS=""
+tar --help 2>&1 | grep -q -- '--owner=' && TAR_OWNER_OPTS="--owner=0 --group=0"
+( cd "$STAGE" && find . -mindepth 1 | sed 's#^\./##' | sort | tar --no-recursion $TAR_OWNER_OPTS -czf "$OLDPWD/ShellCrash.tar.gz" -T - )
 echo "ShellCrash.tar.gz rebuilt cleanly:"
 tar -tzf ShellCrash.tar.gz | wc -l

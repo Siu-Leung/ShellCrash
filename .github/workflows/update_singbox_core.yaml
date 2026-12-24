@@ -254,7 +254,7 @@ jobs:
             [ ! -f ./tmp/linux-${arch}/sing-box ] && continue
             mv -f ./tmp/linux-${arch}/sing-box ./tmp/CrashCore
             chmod +x ./tmp/CrashCore
-            tar --no-same-owner -zcvf ./tmp/singbox-linux-${arch}.tar.gz -C ./tmp CrashCore
+            tar --owner=0 --group=0 -zcvf ./tmp/singbox-linux-${arch}.tar.gz -C ./tmp CrashCore
           done
           
       - name: Zip core by gz
@@ -289,6 +289,13 @@ jobs:
               sed -i "s/^${crashcore}_v=.*/${crashcore}_v=${VERSION}/" ./bin/version
               ;;
           esac
+          # 同步刷新全量 SHA256SUMS，避免内核更新与定时 bin_update 之间出现校验清单滞后
+          rm -f ./bin/SHA256SUMS
+          (
+            [ -f ShellCrash.tar.gz ] && sha256sum ShellCrash.tar.gz
+            [ -f version ] && sha256sum version
+            find bin -type f ! -name 'SHA256SUMS' | sort | xargs -r sha256sum
+          ) > ./bin/SHA256SUMS
           git config --global user.email "github-actions[bot]@users.noreply.github.com" && git config --global user.name "github-actions[bot]"
           git add .
           if git diff --cached --quiet; then
@@ -311,6 +318,7 @@ jobs:
             curl -s "https://purge.jsdelivr.net/gh/Siu-Leung/ShellCrash@update/${file}" || true
           done
           curl -s https://purge.jsdelivr.net/gh/Siu-Leung/ShellCrash@update/bin/version || true
+          curl -s https://purge.jsdelivr.net/gh/Siu-Leung/ShellCrash@update/bin/SHA256SUMS || true
           
       - name: Create Release and Upload Release Asset
         if: ${{ env.RELEASE != '' && env.PUSHDIR == '' }}

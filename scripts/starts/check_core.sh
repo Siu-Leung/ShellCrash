@@ -2,6 +2,8 @@
 . "$CRASHDIR"/libs/check_target.sh
 . "$CRASHDIR"/libs/core_tools.sh
 [ -f "$CRASHDIR"/configs/directories.env ] && . "$CRASHDIR"/configs/directories.env
+[ -z "$TMPDIR" ] && TMPDIR=/tmp/ShellCrash
+[ -z "$BINDIR" ] && BINDIR=$CRASHDIR
 [ -f "$CRASHDIR"/configs/command.env ] && . "$CRASHDIR"/configs/command.env
 
 check_core() { #检查及下载内核文件

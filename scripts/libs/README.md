@@ -22,6 +22,7 @@
 - **子 Shell 隔离与下载约定**：
   - `webget`、`web_get_lite` 与 `web_json_post` 在子 Shell 中执行，临时代理和内部变量不会污染调用方环境。
   - `webget` 成功返回 `0`，失败统一返回 `1`（不透传 wget 的 `4`/`8` 等退出码）；使用 `curl` 下载时，仅当退出码为 `0` 且 HTTP 状态码为 `200` 才算成功。失败时仅清理本次新建的普通文件，不会删除既有文件、符号链接或 `/dev/null`。
+- **面板回环与流式保存**：`web_save.sh` 提供 `get_save_file` / `get_save` / `web_save`，仅允许 `127.0.0.1` 面板接口并禁用重定向与代理，在无 `--header`/`--method` 的 OpenWrt `uclient-fetch` 环境下回退到 `panel_http.sh` + `panel_response.uc`；`web_save` 流式解析 `/proxies` JSON 并原子替换 `configs/web_save`，避免大节点集触发 `ARG_MAX`。
 
 ## 离线回归测试
 

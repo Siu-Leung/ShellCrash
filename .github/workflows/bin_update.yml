@@ -58,7 +58,7 @@ jobs:
         # 确认子目录名称
         subdir=$(find "$TEMP/yacd" -maxdepth 1 -type d ! -path "$TEMP/yacd" | head -n1)
         # 打包
-        tar -zcvf "$DASH/meta_yacd.tar.gz" -C "$subdir" . > /dev/null
+        tar --owner=0 --group=0 -zcvf "$DASH/meta_yacd.tar.gz" -C "$subdir" . > /dev/null
         ########################################
         # metacubexd
         ########################################
@@ -68,7 +68,7 @@ jobs:
         # 确认子目录名称
         subdir=$(find "$TEMP/xd" -maxdepth 1 -type d ! -path "$TEMP/xd" | head -n1)
         # 打包
-        tar -zcvf "$DASH/meta_xd.tar.gz" -C "$subdir" . > /dev/null
+        tar --owner=0 --group=0 -zcvf "$DASH/meta_xd.tar.gz" -C "$subdir" . > /dev/null
         ########################################
         # zashboard
         ########################################
@@ -85,7 +85,7 @@ jobs:
         find "$ZDIR" \( -name "*.ttf" -o -name "*.woff" -o -name "*.woff2" \) -delete
         # 保留中性 CNAME 标记文件供本地面板检测（不指向第三方域名）
         echo 'zashboard' > "$ZDIR/CNAME"
-        tar -zcvf "$DASH/zashboard.tar.gz" -C "$ZDIR" . > /dev/null
+        tar --owner=0 --group=0 -zcvf "$DASH/zashboard.tar.gz" -C "$ZDIR" . > /dev/null
         ########################################
         # 一步清理所有临时文件（核心）
         ########################################
@@ -122,7 +122,7 @@ jobs:
             find ruleset_geodata-mihomo-ruleset -maxdepth 1 -type f \( -name "*.mrs" -o -name "applications.list" \) -exec cp -f {} ruleset/mrs/ \;
             curl -fsSL -o ruleset/mrs/googlefcm.mrs https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/googlefcm.mrs
             curl -fsSL -o ruleset/mrs/steam-cn.mrs "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/steam@cn.mrs"
-            tar -zcf geodata/mrs.tar.gz -C ruleset/mrs .
+            tar --owner=0 --group=0 -zcf geodata/mrs.tar.gz -C ruleset/mrs .
         else
             echo "错误：未找到 ruleset_geodata-mihomo-ruleset"
             exit 1
@@ -135,7 +135,7 @@ jobs:
             find ruleset_geodata-sing-box-ruleset -maxdepth 1 -type f -name "*.srs" -exec cp -f {} ruleset/srs/ \;
             curl -fsSL -o ruleset/srs/googlefcm.srs https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/googlefcm.srs
             curl -fsSL -o ruleset/srs/steam-cn.srs "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/steam@cn.srs"
-            tar -zcf geodata/srs.tar.gz -C ruleset/srs .
+            tar --owner=0 --group=0 -zcf geodata/srs.tar.gz -C ruleset/srs .
         else
             echo "错误：未找到 ruleset_geodata-sing-box-ruleset"
             exit 1

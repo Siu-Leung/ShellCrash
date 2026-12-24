@@ -113,18 +113,18 @@ EOF
 done
 
 echo "== 3. OpenWrt procd / Alpine OpenRC 启动顺序与 7 字段 passwd =="
-# 校验 shellcrash.procd 与 shellcrash.openrc 先跑 bfstart.sh 再判定 shellcrash:x:0:7890
+# 校验 shellcrash.procd 与 shellcrash.openrc 先跑 bfstart.sh 再判定 shellcrash:[x!]:0:7890:
 for _f in scripts/starts/shellcrash.procd scripts/starts/shellcrash.openrc; do
     _bf_ln=$(grep -n '^[^#]*starts/bfstart\.sh' "$_f" | head -n 1 | cut -d: -f1)
-    _ug_ln=$(grep -n '^[^#]*shellcrash:x:0:7890.*/etc/passwd' "$_f" | head -n 1 | cut -d: -f1)
+    _ug_ln=$(grep -n '^[^#]*shellcrash:\[x!\]:0:7890:.*/etc/passwd' "$_f" | head -n 1 | cut -d: -f1)
     if [ -n "$_bf_ln" ] && [ -n "$_ug_ln" ] && [ "$_bf_ln" -lt "$_ug_ln" ]; then
-        pass "$_f：先执行 bfstart.sh 再读取 shellcrash:x:0:7890（防首次本机代理回环）"
+        pass "$_f：先执行 bfstart.sh 再读取 shellcrash:[x!]:0:7890:（防首次本机代理回环）"
     else
         fail "$_f：shellcrash 用户判定仍在 bfstart.sh 之前 ($_bf_ln vs $_ug_ln)"
     fi
 done
-grep -q 'shellcrash:x:0:7890::/home/shellcrash:/bin/sh' scripts/starts/bfstart.sh &&
-    pass "bfstart.sh：无 useradd 系统写入标准 7 字段 /etc/passwd 条目" ||
+grep -q 'shellcrash:!:0:7890::/nonexistent:/bin/sh' scripts/starts/bfstart.sh &&
+    pass "bfstart.sh：无 useradd 系统写入标准 7 字段锁定 /etc/passwd 条目" ||
     fail "bfstart.sh：passwd 字段数不规范"
 grep -q 'afstart\.sh >/dev/null 2>&1 </dev/null &' scripts/starts/shellcrash.openrc &&
     pass "shellcrash.openrc：后台 afstart.sh 关闭标准流防 rc-service 挂起" ||

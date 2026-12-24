@@ -328,8 +328,10 @@ apply_script_upgrade() {
         return 1
     fi
 
+    _asu_tar_para=""
+    tar --help 2>&1 | grep -q 'no-same-owner' && _asu_tar_para='--no-same-owner'
     if ! safe_tar_check "$_asu_tar" || \
-       ! tar -zxf "$_asu_tar" ${tar_para} -C "$_asu_stage" 2>/dev/null || \
+       ! tar -zxf "$_asu_tar" ${_asu_tar_para} -C "$_asu_stage" 2>/dev/null || \
        [ ! -s "$_asu_stage/start.sh" ] || [ ! -s "$_asu_stage/menu.sh" ] || \
        [ ! -s "$_asu_stage/init.sh" ] || [ ! -s "$_asu_stage/libs/get_config.sh" ] || \
        ! sh -n "$_asu_stage/start.sh" 2>/dev/null || \

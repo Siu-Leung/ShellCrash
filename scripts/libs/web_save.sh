@@ -1,59 +1,576 @@
-get_save() { #获取面板信息并内部处理所有异常
-	local response exit_code _ws_help _ws_np
-	[ -r "$CRASHDIR/libs/panel_http.sh" ] || return 1
-	. "$CRASHDIR/libs/panel_http.sh"
-	_panel_local_url "$1" || return 1
-	case ${secret:-} in *"$(printf '\r')"*|*'
-'*) return 1;; esac
-	if curl --version >/dev/null 2>&1; then
-		response=$(http_proxy="" https_proxy="" HTTP_PROXY="" HTTPS_PROXY="" all_proxy="" ALL_PROXY="" curl -q -sf --noproxy '*' --connect-timeout 2 --max-time 5 -H "Authorization: Bearer ${secret:-}" -H "Content-Type:application/json" -w '\n%{http_code}' "$1" 2>/dev/null)
-		exit_code=$?
-		case $response in *'
-'2[0-9][0-9]) response=${response%???}; response=${response%?};; *) return 1;; esac
-	elif command -v wget >/dev/null 2>&1; then
-		_ws_help=$(wget --help 2>&1)
-		case $_ws_help in *-Y*) _ws_np='-Y off';; *) _ws_np='--no-proxy';; esac
-		if printf '%s\n' "$_ws_help" | grep -q -- '--header' &&
-		   printf '%s\n' "$_ws_help" | grep -q -- '--max-redirect'; then
-			response=$(http_proxy="" https_proxy="" HTTP_PROXY="" HTTPS_PROXY="" all_proxy="" ALL_PROXY="" wget -q -T 3 $_ws_np --max-redirect=0 --header="Authorization: Bearer ${secret:-}" --header="Content-Type:application/json" -O - "$1" 2>/dev/null)
-			exit_code=$?
-		elif command -v ucode >/dev/null 2>&1 && command -v busybox >/dev/null 2>&1 &&
-		     [ -r "$CRASHDIR/libs/panel_response.uc" ] &&
-		     ucode -e 'import { stdin } from "fs";' >/dev/null 2>&1; then
-			# 优先用受限本机管道回退（OpenWrt 默认 uclient-fetch 无 --header 且可严格禁跳转）。
-			response=$(_panel_nc_request GET "$1" '')
-			exit_code=$?
-		elif printf '%s\n' "$_ws_help" | grep -q -- '--header'; then
-			# 极简 BusyBox 环境无 curl/ucode 时保留原生 wget --header 兼容（与 .8 一致）。
-			response=$(http_proxy="" https_proxy="" HTTP_PROXY="" HTTPS_PROXY="" all_proxy="" ALL_PROXY="" wget -q -T 3 $_ws_np --header="Authorization: Bearer ${secret:-}" --header="Content-Type:application/json" -O - "$1" 2>/dev/null)
-			exit_code=$?
-		else
-			return 1
-		fi
-	else
-		return 1
-	fi
-	[ "$exit_code" -eq 0 ] && [ -n "$response" ] && [ "$response" != "{}" ] || return 1
-	printf '%s\n' "$response"
+# 创建独占临时目录或同目录暂存文件（支持无 mktemp 固件）
+_web_save_mktemp() (
+    kind=$1
+    base=$2
+    prefix=$3
+    [ -n "$base" ] && [ -n "$prefix" ] || return 1
+    umask 077
+    [ -d "$base" ] || mkdir -p "$base" 2>/dev/null || return 1
+    if command -v mktemp >/dev/null 2>&1; then
+        if [ "$kind" = dir ]; then
+            mktemp -d "$base/${prefix}.XXXXXX" 2>/dev/null && return 0
+        else
+            mktemp "$base/${prefix}.XXXXXX" 2>/dev/null && return 0
+        fi
+    fi
+    i=0
+    while [ "$i" -lt 64 ]; do
+        cand="$base/${prefix}.$$.$i"
+        if [ "$kind" = dir ]; then
+            if mkdir "$cand" 2>/dev/null; then
+                printf '%s\n' "$cand"
+                return 0
+            fi
+        else
+            if [ ! -e "$cand" ] && [ ! -L "$cand" ] && (
+                set -C
+                : >"$cand"
+            ) 2>/dev/null; then
+                printf '%s\n' "$cand"
+                return 0
+            fi
+        fi
+        i=$((i + 1))
+    done
+    return 1
+)
+
+_web_save_file_size() {
+    _ws_sz=$(wc -c <"$1" 2>/dev/null) || return 1
+    set -- $_ws_sz
+    [ $# -eq 1 ] || return 1
+    case "$1" in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    printf '%s\n' "$1"
 }
 
-web_save() { #最小化保存面板节点选择
-	#使用get_save获取面板节点设置，失败自动退出
-	response=$(get_save "http://127.0.0.1:${db_port}/proxies") || return 1
-
-	echo "$response" | sed 's/{}//g' | sed 's/:{/\
-/g' | grep -aE '"Selector"' >"$TMPDIR"/web_proxies
-
-	>"$TMPDIR"/web_save
-	[ -s "$TMPDIR"/web_proxies ] && while read line; do
-		def=$(echo "$line" | grep -oE '"all".*",' | awk -F "[\"]" '{print $4}')
-		now=$(echo "$line" | grep -oE '"now".*",' | awk -F "[\"]" '{print $4}')
-		[ "$def" != "$now" ] && {
-			name=$(echo "$line" | grep -oE '"name".*",' | awk -F "[\"]" '{print $4}')
-			echo "${name},${now}" >>"$TMPDIR"/web_save
-		}
-	done <"$TMPDIR"/web_proxies
-	rm -f "$TMPDIR"/web_proxies
-	. "$CRASHDIR"/libs/compare.sh && compare "$TMPDIR"/web_save "$CRASHDIR"/configs/web_save
-	[ "$?" = 0 ] && rm -f "$TMPDIR"/web_save || mv -f "$TMPDIR"/web_save "$CRASHDIR"/configs/web_save
+_web_save_nonempty_json() {
+    [ -s "$1" ] || return 1
+    LC_ALL=C awk '
+    {
+        ln = length($0)
+        for (p = 1; p <= ln; p += 256) {
+            s = substr($0, p, 256)
+            gsub(/[ \t\r\n]/, "", s)
+            if (s != "") {
+                buf = buf s
+                if (length(buf) >= 3) {
+                    ok = 1
+                    exit 0
+                }
+            }
+        }
+    }
+    END {
+        if (!ok && (buf == "" || buf == "{}")) exit 1
+    }
+    ' "$1" 2>/dev/null
 }
+
+# 0: 内容一致；1: 内容不同或目标不存在；2: 比较出错（保留原配置）
+_web_save_files_equal() {
+    [ -f "$1" ] || return 2
+    [ -f "$2" ] || return 1
+    if command -v cmp >/dev/null 2>&1; then
+        cmp -s "$1" "$2" 2>/dev/null
+        return $?
+    fi
+    s1=$(_web_save_file_size "$1") || return 2
+    s2=$(_web_save_file_size "$2") || return 2
+    [ "$s1" = "$s2" ] || return 1
+    LC_ALL=C awk '
+    BEGIN {
+        f1 = ARGV[1]; f2 = ARGV[2]; ARGC = 1
+        while (1) {
+            r1 = (getline l1 < f1)
+            r2 = (getline l2 < f2)
+            if (r1 < 0 || r2 < 0) exit 2
+            if (r1 != r2) exit 1
+            if (r1 == 0) exit 0
+            if (l1 != l2) exit 1
+        }
+    }
+    ' "$1" "$2" 2>/dev/null
+}
+
+_web_save_file_mode() {
+    LC_ALL=C ls -Lld "$1" 2>/dev/null | LC_ALL=C awk '
+    NR == 1 && length($1) >= 10 {
+        p = substr($1, 2, 9)
+        out = ""
+        for (i = 0; i < 3; i++) {
+            v = 0
+            if (substr(p, i * 3 + 1, 1) == "r") v += 4
+            if (substr(p, i * 3 + 2, 1) == "w") v += 2
+            c = substr(p, i * 3 + 3, 1)
+            if (c == "x" || c == "s" || c == "t") v += 1
+            out = out v
+        }
+        if (out ~ /^[0-7][0-7][0-7]$/) {
+            print out
+            ok = 1
+        }
+        exit 0
+    }
+    END { if (!ok) exit 1 }
+    ' 2>/dev/null
+}
+
+# 流式解析 Mihomo/sing-box /proxies JSON，写非默认 Selector 到 $2 并在 stdout 输出理论写入字节数。
+# 深度约定：depth 1=根对象，depth 2=proxies 映射，depth 3=单个代理对象，depth 4=all 数组或嵌套对象（如 extra）。
+# 组名与当前选中节点名均按 strict_line=1 解码为实际字符串，由 web_restore.sh 推送时统一做 JSON 转义，避免双重转义。
+_web_save_extract_selectors() {
+    LC_ALL=C awk -v out="$2" '
+    function fail() {
+        bad = 1
+        exit 1
+    }
+    function utf8_cp(cp,    b1, b2, b3, b4) {
+        if (cp < 128) return sprintf("%c", cp)
+        if (cp < 2048) {
+            b1 = 192 + int(cp / 64)
+            b2 = 128 + (cp % 64)
+            return sprintf("%c%c", b1, b2)
+        }
+        if (cp < 65536) {
+            b1 = 224 + int(cp / 4096)
+            b2 = 128 + (int(cp / 64) % 64)
+            b3 = 128 + (cp % 64)
+            return sprintf("%c%c%c", b1, b2, b3)
+        }
+        b1 = 240 + int(cp / 262144)
+        b2 = 128 + (int(cp / 4096) % 64)
+        b3 = 128 + (int(cp / 64) % 64)
+        b4 = 128 + (cp % 64)
+        return sprintf("%c%c%c%c", b1, b2, b3, b4)
+    }
+    function hex4(h,    i, ch, v) {
+        if (length(h) != 4) fail()
+        v = 0
+        for (i = 1; i <= 4; i++) {
+            ch = substr(h, i, 1)
+            if (!(ch in HEX)) fail()
+            v = v * 16 + HEX[ch]
+        }
+        return v
+    }
+    # strict_line=1：用于持久化单行 configs/web_save，拒绝含 LF/CR/NUL
+    # strict_line=0：用于键名/类型/默认值语义比较，将 NUL 与 U+0001 映射为无冲突双字节哨兵
+    function json_decode(s, strict_line,    res, rest, pos, c, cp, lo) {
+        if (index(s, "\\") == 0) return s
+        res = ""
+        rest = s
+        while ((pos = index(rest, "\\")) > 0) {
+            if (pos > 1) res = res substr(rest, 1, pos - 1)
+            c = substr(rest, pos + 1, 1)
+            rest = substr(rest, pos + 2)
+            if (c == "\"" || c == "\\" || c == "/") res = res c
+            else if (c == "b") res = res "\b"
+            else if (c == "f") res = res "\f"
+            else if (c == "t") res = res "\t"
+            else if (c == "n") {
+                if (strict_line) fail()
+                res = res "\n"
+            } else if (c == "r") {
+                if (strict_line) fail()
+                res = res "\r"
+            } else if (c == "u") {
+                cp = hex4(substr(rest, 1, 4))
+                rest = substr(rest, 5)
+                if (cp >= 55296 && cp <= 56319) {
+                    if (substr(rest, 1, 2) == "\\u" && length(rest) >= 6) {
+                        lo = hex4(substr(rest, 3, 4))
+                        if (lo >= 56320 && lo <= 57343) {
+                            cp = 65536 + (cp - 55296) * 1024 + (lo - 56320)
+                            rest = substr(rest, 7)
+                        } else {
+                            cp = 65533
+                        }
+                    } else {
+                        cp = 65533
+                    }
+                } else if (cp >= 56320 && cp <= 57343) {
+                    cp = 65533
+                }
+                if (cp == 0) {
+                    if (strict_line) fail()
+                    res = res "\001" "0"
+                } else if (cp == 1 && !strict_line) {
+                    res = res "\001" "1"
+                } else if ((cp == 10 || cp == 13) && strict_line) {
+                    fail()
+                } else {
+                    res = res utf8_cp(cp)
+                }
+            } else {
+                fail()
+            }
+        }
+        return res rest
+    }
+    function after_val() {
+        expect = (depth == 0) ? "eof" : (stype[depth] == "{" ? "obj_next" : "arr_next")
+    }
+    function finish_token() {
+        if (tok_mode == "str") {
+            if (expect == "obj_key_or_end" || expect == "obj_key") {
+                cur_key[depth] = tok_cap ? json_decode(tok_buf, 0) : ""
+                expect = "colon"
+            } else {
+                if (entry_depth > 0 && depth == entry_depth) {
+                    if (tok_key == "type") p_type = json_decode(tok_buf, 0)
+                    else if (tok_key == "name") p_name = tok_buf
+                    else if (tok_key == "now") p_now = tok_buf
+                } else if (all_depth > 0 && depth == all_depth) {
+                    if (all_idx == 0) {
+                        p_def = tok_buf
+                        have_def = 1
+                    }
+                    all_idx++
+                }
+                after_val()
+            }
+        } else if (tok_mode == "lit") {
+            if (tok_buf != "true" && tok_buf != "false" && tok_buf != "null") fail()
+            if (all_depth > 0 && depth == all_depth) all_idx++
+            after_val()
+        } else if (tok_mode == "num") {
+            if (tok_buf !~ /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/) fail()
+            if (all_depth > 0 && depth == all_depth) all_idx++
+            after_val()
+        }
+        tok_mode = ""
+        tok_buf = ""
+    }
+    function close_container(kind,    group, now_val, rec) {
+        if (kind == "}") {
+            if (depth == entry_depth) {
+                if (p_type == "") fail()
+                if (p_type == "Selector") {
+                    if (p_name == "" || p_now == "" || !have_def) fail()
+                    if (("@" json_decode(p_def, 0)) != ("@" json_decode(p_now, 0))) {
+                        group = json_decode(p_name, 1)
+                        now_val = json_decode(p_now, 1)
+                        if (group == "" || now_val == "") fail()
+                        rec = group "," now_val
+                        print rec > out
+                        bytes += length(rec) + 1
+                    }
+                }
+                entry_depth = 0
+            } else if (depth == proxies_depth) {
+                proxies_depth = 0
+            }
+        } else if (depth == all_depth) {
+            all_depth = 0
+        }
+        depth--
+        after_val()
+    }
+    function feed_chunk(seg,    m, j, c, q, b, piece, part) {
+        m = length(seg)
+        j = 1
+        while (j <= m) {
+            if (tok_mode == "str") {
+                if (u_left > 0) {
+                    c = substr(seg, j, 1)
+                    if (index("0123456789abcdefABCDEF", c) == 0) fail()
+                    if (tok_cap) {
+                        if (length(tok_buf) >= 4096) fail()
+                        tok_buf = tok_buf c
+                    }
+                    u_left--
+                    j++
+                    continue
+                }
+                if (in_esc) {
+                    c = substr(seg, j, 1)
+                    if (index("\"\\/bfnrtu", c) == 0) fail()
+                    if (tok_cap) {
+                        if (length(tok_buf) + 2 > 4096) fail()
+                        tok_buf = tok_buf "\\" c
+                    }
+                    in_esc = 0
+                    if (c == "u") u_left = 4
+                    j++
+                    continue
+                }
+                piece = substr(seg, j)
+                q = index(piece, "\"")
+                b = index(piece, "\\")
+                if (q == 0 && b == 0) {
+                    if (piece ~ /[\001-\037]/) fail()
+                    if (tok_cap) {
+                        if (length(tok_buf) + length(piece) > 4096) fail()
+                        tok_buf = tok_buf piece
+                    }
+                    return
+                }
+                if (q > 0 && (b == 0 || q < b)) {
+                    part = (q > 1) ? substr(piece, 1, q - 1) : ""
+                    if (part ~ /[\001-\037]/) fail()
+                    if (tok_cap && part != "") {
+                        if (length(tok_buf) + length(part) > 4096) fail()
+                        tok_buf = tok_buf part
+                    }
+                    finish_token()
+                    j += q
+                    continue
+                }
+                part = (b > 1) ? substr(piece, 1, b - 1) : ""
+                if (part ~ /[\001-\037]/) fail()
+                if (tok_cap && part != "") {
+                    if (length(tok_buf) + length(part) > 4096) fail()
+                    tok_buf = tok_buf part
+                }
+                in_esc = 1
+                j += b
+                continue
+            }
+
+            c = substr(seg, j, 1)
+            if (tok_mode == "lit" || tok_mode == "num") {
+                if (c == " " || c == "\t" || c == "\r" || c == "\n" || c == "," || c == "}" || c == "]") {
+                    finish_token()
+                } else {
+                    if (length(tok_buf) > 128) fail()
+                    tok_buf = tok_buf c
+                    j++
+                    continue
+                }
+            }
+            if (c == " " || c == "\t" || c == "\r" || c == "\n") {
+                j++
+                continue
+            }
+            if (expect == "eof") fail()
+
+            if ((expect == "obj_key_or_end" || expect == "obj_next") && c == "}") {
+                close_container("}")
+                j++
+                continue
+            }
+            if ((expect == "arr_val_or_end" || expect == "arr_next") && c == "]") {
+                close_container("]")
+                j++
+                continue
+            }
+            if (expect == "obj_key_or_end" || expect == "obj_key") {
+                if (c != "\"") fail()
+                tok_mode = "str"; tok_buf = ""; in_esc = 0; u_left = 0
+                tok_cap = (depth == 1 || (entry_depth > 0 && depth == entry_depth))
+                j++
+                continue
+            }
+            if (expect == "colon") {
+                if (c != ":") fail()
+                expect = "val"; j++; continue
+            }
+            if (expect == "obj_next") {
+                if (c != ",") fail()
+                expect = "obj_key"; j++; continue
+            }
+            if (expect == "arr_next") {
+                if (c != ",") fail()
+                expect = "val"; j++; continue
+            }
+
+            # proxies 必须是对象且不可重复，proxies 直接成员也必须是对象
+            if (depth == 1 && cur_key[1] == "proxies" && (c != "{" || saw_proxies)) fail()
+            if (proxies_depth > 0 && depth == proxies_depth && c != "{") fail()
+
+            if (c == "{") {
+                if (all_depth > 0 && depth == all_depth) all_idx++
+                if (depth == 1 && cur_key[1] == "proxies") {
+                    saw_proxies = 1; proxies_depth = 2
+                } else if (proxies_depth > 0 && depth == proxies_depth) {
+                    entry_depth = depth + 1
+                    p_type = ""; p_name = ""; p_now = ""; p_def = ""; have_def = 0
+                }
+                depth++; stype[depth] = "{"; cur_key[depth] = ""; expect = "obj_key_or_end"
+                j++; continue
+            }
+            if (c == "[") {
+                if (all_depth > 0 && depth == all_depth) all_idx++
+                if (entry_depth > 0 && depth == entry_depth && cur_key[depth] == "all") {
+                    all_depth = depth + 1; all_idx = 0
+                }
+                depth++; stype[depth] = "["; cur_key[depth] = ""; expect = "arr_val_or_end"
+                j++; continue
+            }
+            if (c == "\"") {
+                tok_mode = "str"; tok_buf = ""; tok_cap = 0; tok_key = ""; in_esc = 0; u_left = 0
+                if (entry_depth > 0 && depth == entry_depth) {
+                    tok_key = cur_key[depth]
+                    if (tok_key == "type" || tok_key == "name" || tok_key == "now") tok_cap = 1
+                } else if (all_depth > 0 && depth == all_depth && all_idx == 0) {
+                    tok_cap = 1
+                }
+                j++; continue
+            }
+            if (c == "t" || c == "f" || c == "n") {
+                tok_mode = "lit"; tok_buf = c; j++; continue
+            }
+            if (c == "-" || (c >= "0" && c <= "9")) {
+                tok_mode = "num"; tok_buf = c; j++; continue
+            }
+            fail()
+        }
+    }
+    BEGIN {
+        depth = 0; expect = "val"; saw_proxies = 0; proxies_depth = 0
+        entry_depth = 0; all_depth = 0; tok_mode = ""; tok_buf = ""
+        in_esc = 0; u_left = 0; bad = 0; bytes = 0
+        split("0 1 2 3 4 5 6 7 8 9 a b c d e f", _hd, " ")
+        for (_i = 1; _i <= 16; _i++) HEX[_hd[_i]] = _i - 1
+        split("A B C D E F", _hu, " ")
+        for (_i = 1; _i <= 6; _i++) HEX[_hu[_i]] = _i + 9
+    }
+    {
+        ln = length($0)
+        for (p1 = 1; p1 <= ln; p1 += 16384) {
+            big = substr($0, p1, 16384)
+            bln = length(big)
+            for (p2 = 1; p2 <= bln; p2 += 256) {
+                feed_chunk(substr(big, p2, 256))
+            }
+        }
+        if (tok_mode == "str") fail()
+        if (tok_mode == "lit" || tok_mode == "num") finish_token()
+    }
+    END {
+        if (bad) exit 1
+        if (tok_mode == "lit" || tok_mode == "num") finish_token()
+        if (tok_mode != "" || depth != 0 || expect != "eof" || !saw_proxies) exit 1
+        if (bytes > 0 && close(out) != 0) exit 1
+        printf "%.0f\n", bytes + 0
+    }
+    ' "$1" 2>/dev/null
+}
+
+get_save_file() ( #将面板响应流式写入文件并校验传输结果，保留本机地址校验/防跳转与 OpenWrt ucode 回退
+    url=$1
+    output=$2
+    [ -n "$url" ] && [ -n "$output" ] || return 1
+    [ -r "$CRASHDIR/libs/panel_http.sh" ] || return 1
+    . "$CRASHDIR/libs/panel_http.sh"
+    _panel_local_url "$url" || return 1
+    case ${secret:-} in *"$(printf '\r')"*|*'
+'*) return 1 ;; esac
+
+    existed=
+    if [ -e "$output" ] || [ -L "$output" ]; then
+        existed=1
+    fi
+    unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
+    no_proxy='*'
+    NO_PROXY='*'
+    export no_proxy NO_PROXY
+
+    exit_code=0
+    if curl --version >/dev/null 2>&1; then
+        http_code=$(curl -q -sf --noproxy '*' --connect-timeout 3 --max-time 10 \
+            -H "Authorization: Bearer ${secret:-}" \
+            -H "Content-Type:application/json" \
+            -w '%{http_code}' -o "$output" "$url" 2>/dev/null) || exit_code=$?
+        case "$http_code" in
+            2[0-9][0-9]) ;;
+            *) exit_code=1 ;;
+        esac
+    elif command -v wget >/dev/null 2>&1; then
+        _ws_help=$(wget --help 2>&1 || :)
+        case $_ws_help in *-Y*) _ws_np='-Y off' ;; *) _ws_np='--no-proxy' ;; esac
+        if printf '%s\n' "$_ws_help" | grep -q -- '--header' &&
+            printf '%s\n' "$_ws_help" | grep -q -- '--max-redirect'; then
+            set -- -q -T 10 $_ws_np --max-redirect=0
+            if printf '%s\n' "$_ws_help" | grep -q -- '--tries'; then
+                set -- "$@" --tries=1
+            fi
+            wget "$@" \
+                --header="Authorization: Bearer ${secret:-}" \
+                --header="Content-Type:application/json" \
+                -O "$output" "$url" 2>/dev/null || exit_code=$?
+        elif command -v ucode >/dev/null 2>&1 && command -v busybox >/dev/null 2>&1 &&
+            [ -r "$CRASHDIR/libs/panel_response.uc" ] &&
+            ucode -e 'import { stdin } from "fs";' >/dev/null 2>&1; then
+            # 优先用受限本机管道回退（OpenWrt 默认 uclient-fetch 无 --header 且可严格禁跳转）。
+            _panel_nc_request GET "$url" '' >"$output" || exit_code=$?
+        elif printf '%s\n' "$_ws_help" | grep -q -- '--header'; then
+            # 极简 BusyBox 环境无 curl/ucode 时保留原生 wget --header 兼容（与 .8 一致）。
+            wget -q -T 10 $_ws_np \
+                --header="Authorization: Bearer ${secret:-}" \
+                --header="Content-Type:application/json" \
+                -O "$output" "$url" 2>/dev/null || exit_code=$?
+        else
+            return 1
+        fi
+    else
+        return 1
+    fi
+
+    if [ "$exit_code" -ne 0 ] || ! _web_save_nonempty_json "$output"; then
+        [ -n "$existed" ] || rm -f "$output"
+        return 1
+    fi
+    return 0
+)
+
+get_save() ( #获取面板信息并内部处理所有异常
+    umask 077
+    work_dir=$(_web_save_mktemp dir "${TMPDIR:-/tmp}" web_save) || return 1
+    trap 'rm -rf "$work_dir"' 0
+    trap 'exit 1' 1 2 3 15 #仅终止当前隔离子 shell，触发 trap 0 清理
+    response_file="$work_dir/response"
+    get_save_file "$1" "$response_file" || return 1
+    cat "$response_file" 2>/dev/null || return 1
+)
+
+web_save() ( #最小化保存面板节点选择（流式解析 + 原子暂存替换）
+    umask 077
+    [ -n "$CRASHDIR" ] && [ -n "$db_port" ] || return 1
+    target="$CRASHDIR/configs/web_save"
+    [ ! -d "$target" ] || return 1
+
+    work_dir=$(_web_save_mktemp dir "${TMPDIR:-/tmp}" web_save) || return 1
+    stage_file=
+    trap 'rm -rf "$work_dir"; [ -z "$stage_file" ] || rm -f "$stage_file"' 0
+    trap 'exit 1' 1 2 3 15 #仅终止当前隔离子 shell，触发 trap 0 清理
+
+    response_file="$work_dir/response"
+    save_file="$work_dir/web_save"
+
+    get_save_file "http://127.0.0.1:${db_port}/proxies" "$response_file" || return 1
+    { : >"$save_file"; } 2>/dev/null || return 1
+    expected=$(_web_save_extract_selectors "$response_file" "$save_file") || return 1
+    case "$expected" in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    actual=$(_web_save_file_size "$save_file") || return 1
+    [ "$expected" = "$actual" ] || return 1
+
+    eq_rc=0
+    _web_save_files_equal "$save_file" "$target" || eq_rc=$?
+    [ "$eq_rc" -eq 0 ] && return 0
+    [ "$eq_rc" -eq 1 ] || return 1
+
+    if [ -f "$target" ]; then
+        if command -v ls >/dev/null 2>&1; then
+            target_mode=$(_web_save_file_mode "$target") || return 1
+        else
+            target_mode=644
+        fi
+    else
+        target_mode=644
+    fi
+    stage_file=$(_web_save_mktemp file "$CRASHDIR/configs" .web_save) || return 1
+    { cat "$save_file" >"$stage_file"; } 2>/dev/null || return 1
+    staged_bytes=$(_web_save_file_size "$stage_file") || return 1
+    [ "$expected" = "$staged_bytes" ] || return 1
+    if command -v chmod >/dev/null 2>&1; then
+        chmod "$target_mode" "$stage_file" 2>/dev/null || return 1
+    fi
+    mv -f "$stage_file" "$target" 2>/dev/null || return 1
+    stage_file=
+    return 0
+)

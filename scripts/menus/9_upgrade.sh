@@ -7,6 +7,9 @@ __IS_MODULE_9_UPGRADE_LOADED=1
 . "$CRASHDIR"/libs/check_dir_avail.sh
 . "$CRASHDIR"/libs/check_cpucore.sh
 . "$CRASHDIR"/libs/web_get_bin.sh
+# tar兼容：包内文件属主可能超出非特权容器 UID 映射范围，优先启用 --no-same-owner
+tar_para=''
+tar --help 2>&1 | grep -q 'no-same-owner' && tar_para='--no-same-owner'
 load_lang 9_upgrade
 
 error_down() {

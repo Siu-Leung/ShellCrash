@@ -86,7 +86,7 @@ elif [ -n "$sysdir" ] && { [ "$(id -u 2>/dev/null)" = "0" ] || [ "$USER" = "root
         useradd shellcrash -u 7890 2>/dev/null
         sed -Ei 's/^(shellcrash:[^:]*:)7890:7890/\10:7890/' /etc/passwd
     else
-        echo "shellcrash:x:0:7890::/home/shellcrash:/bin/sh" >>/etc/passwd
+        printf '%s\n' 'shellcrash:!:0:7890::/nonexistent:/bin/sh' >>/etc/passwd
     fi
     #配置systemd
     _installed_systemd_unit="$sysdir/shellcrash.service"

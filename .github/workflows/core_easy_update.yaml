@@ -21,16 +21,26 @@ jobs:
       - id: get_version
         env:
           CORE_NAME: ${{ inputs.tag1 }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          auth_args=()
+          [ -n "${GH_TOKEN:-}" ] && auth_args=(-H "Authorization: Bearer ${GH_TOKEN}")
           case "$CORE_NAME" in
-            meta) repo="MetaCubeX/mihomo" ;;
-            singbox|singboxr) repo="SagerNet/sing-box" ;;
+            meta)
+              latest_tag=$(curl -fsSL "${auth_args[@]}" "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest" | jq -r .tag_name)
+              ;;
+            singbox)
+              latest_tag=$(curl -fsSL "${auth_args[@]}" "https://api.github.com/repos/SagerNet/sing-box/releases/latest" | jq -r .tag_name)
+              ;;
+            singboxr)
+              # reF1nd/sing-box 并非每次都与 SagerNet 同日同步 tag，直接从 reF1nd/sing-box tags 取最新稳定版
+              latest_tag=$(curl -fsSL "${auth_args[@]}" "https://api.github.com/repos/reF1nd/sing-box/tags?per_page=100" | jq -r '.[].name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-reF1nd$' | sort -V | tail -n 1)
+              ;;
             *) echo "Invalid core: $CORE_NAME" >&2; exit 1 ;;
           esac
-          latest_tag=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" | jq -r .tag_name)
-          [ -n "$latest_tag" ] && [ "$latest_tag" != "null" ] || { echo "Failed to resolve latest tag" >&2; exit 1; }
-          [ "$CORE_NAME" = singboxr ] && latest_tag="${latest_tag}-reF1nd"
+          [ -n "$latest_tag" ] && [ "$latest_tag" != "null" ] || { echo "Failed to resolve latest tag for $CORE_NAME" >&2; exit 1; }
+          echo "Resolved $CORE_NAME -> $latest_tag"
           echo "version=$latest_tag" >> "$GITHUB_OUTPUT"
           
   update_meta_upx:

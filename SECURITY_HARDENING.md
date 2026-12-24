@@ -13,7 +13,7 @@
 | **自建 Telegram Bot 与推送** | 支持公共机器人中转；`bot_tg.sh` 缺 `TG_CHATID` 启动校验、未限 `limit=1` 且贪婪提取 `"id"` 可被正文伪造绕过；配置恢复未防 Tar-Slip；`tools/tg_bot.sh` 无 ChatID 校验 | 移除公共机器人中转与全部推广/引流链接，仅直连 `api.telegram.org/bot<自建TOKEN>`；强制数字型 `TG_CHATID`（含负数群组）与非空 `TG_TOKEN`；固定 `limit=1` 并严格提取消息头 `chat.id`；`_safe_tar_check` 拦截 `../`、绝对路径、符号链接、硬链接及设备节点 |
 | **全链路自主供应链** | 依赖外部下载源、第三方规则集仓库、上游 Docker 镜像；新装空 `url_id` 时 `bin/*` 误拉 `@dev`；CI 过宽 `write-all` 权限与 `${file#bin/}` 缓存刷新失效 | 全仓统一指向 `Siu-Leung/ShellCrash`（脚本走 `dev`，内核/面板/GeoData/规则集走 `update`）；`web_get_bin.sh` 修复新装分支分流；全部 14 份规则模板与 6 个面板 URL 迁至本仓库 `@update`；Docker 改为本地自建 `shellcrash:local`；CI 全部收敛为最小权限并修复缓存刷新、版本更新与输入隔离 |
 | **DNS / Sing-Box 与逻辑修复** | Sing-Box 私有 DoH 丢 path、`dns_protect=OFF` 未改 `dns.json` `final`、`source_ip`/`source_port` 字段不规范、密码含 `:` 被截断、`sb_inbounds.sh` 尾部多余逗号；`8_tools.sh` `stop_iptables` 误用 `iptables` 清理 IPv6；`fw_nftables.sh` `$$vm_ipv4` 笔误 | 逐项修复上述 JSON/YAML 语法与转义、IPv6 防火墙清理、`check_geo.sh` `find` 引号、`init.sh` shebang 锚定、`fw_filter.sh` `add_ip` 目标文件、`9_upgrade.sh` 退出码与正则等全部缺陷 |
-| **干净打包与离线测试** | 预打包 `ShellCrash.tar.gz` 混入 `README.md` 且容易残留过期文件 | 重写 `sync_pkg.sh` 从零干净构建 `ShellCrash.tar.gz`（保留 `cn_ip.txt`/`cn_ipv6.txt`，剔除 `README.md`）；配套 21 套离线回归测试覆盖全部安全与逻辑不变量 |
+| **干净打包与离线测试** | 预打包 `ShellCrash.tar.gz` 混入 `README.md` 且容易残留过期文件 | 重写 `sync_pkg.sh` 从零干净构建 `ShellCrash.tar.gz`（保留 `cn_ip.txt`/`cn_ipv6.txt`，剔除 `README.md` 并归零 `0:0` 属主）；配套 24 套离线回归测试覆盖全部安全与逻辑不变量 |
 
 ## V2 全仓逐行深度审计记录
 
@@ -80,7 +80,7 @@
 
 ```sh
 sh sync_pkg.sh                                                       # 干净重建 ShellCrash.tar.gz
-for t in tests/test_*.sh tests/clash_geodata.sh; do sh "$t" || exit 1; done  # 运行全部 21 套离线回归测试
+for t in tests/test_*.sh tests/clash_geodata.sh; do sh "$t" || exit 1; done  # 运行全部 24 套离线回归测试
 ```
 
 所有测试脚本均兼容无 `ripgrep`（自动回退至标准 `grep -E`）的纯 Linux 环境。
@@ -147,3 +147,19 @@ for t in tests/test_*.sh tests/clash_geodata.sh; do sh "$t" || exit 1; done  # �
 |---|---|
 | 从仓库英文首页运行 `install_en.sh` 时全程硬编码英文，安装目录选择无中文；而离线解压至 `/tmp/SC_tmp` 运行 `init.sh` 时，`set_crashdir.sh` 未加载 `tui_layout.sh`/`common.sh` 且因 `$language` 为空跳过 `set_crashdir.lang`，导致安装目录选项空白 | `install.sh`、`install_en.sh` 与 `scripts/menus/set_crashdir.sh` 统一将**第一步**改为选择语言（`1) 简体中文` / `2) English`，亦支持环境变量 `language=chs\|en` 预置），选定后全程按所选语言显示安装目录、别名与提示并写入 `configs/i18n.cfg`；`set_crashdir.sh` 补齐离线阶段 TUI 函数与语言包加载；`userguide.sh` 在 `configs/i18n.cfg` 已存在时直接复用，不再重复询问语言 |
 | 仓库主页中文文档入口不够醒目，`update` 分支未同步 `README_CN.md`，`error_down` 链接末尾缺少颜色复位 | `README.md` 顶部加粗突出 `README_CN.md` 入口并补全 `/tmp/SC_tmp` 离线安装命令；`bin_update.yml` 同步 `README.md` / `README_CN.md` / `LICENSE.txt` 至 `update` 分支；`install.sh` / `install_en.sh` 链接末尾补齐 `\033[0m` |
+
+## 1.9.7-hardened.11：上游社区高质量修复审计移植与内核构建流水线加固
+
+| 来源 / 问题 | 安全适配与修复 |
+|---|---|
+| 上游 PR `#1406`：`web_save` 将 `/proxies` 整段 JSON 塞进 shell 变量并 `echo \| sed`，节点数多时触发 `Argument list too long`（`ARG_MAX`），且未正确处理 JSON 转义与原子落盘 | 移植流式 `LC_ALL=C awk` RFC 8259 JSON 状态机与同目录原子暂存替换至 `scripts/libs/web_save.sh`，同时完整保留本分支 `127.0.0.1` 回环校验、`secret` 头注入拦截、`curl -q` 防 `.curlrc` 重定向绕过、OpenWrt `panel_http.sh` + `panel_response.uc` 回退与极简 BusyBox `wget --header` 兼容；为避免与本分支 `web_restore.sh` 转义逻辑叠加导致双重转义，对 `name` 与 `now` 均做 `strict_line=1` 解码，并补齐 `web_restore.sh` 对 `\t`/`\b`/`\f` 的 JSON 转义 |
+| 上游 PR `#1395`：`fw_ipv6_watch.sh` 前台 `sleep 30` 阻塞 BusyBox `ash` 的 `TERM` 信号响应，`stop_ipv6_watch` 未等旧进程退出即删 PID 文件导致孤儿监听进程叠加 | 改为后台 `sleep 30 &` + `wait "$ipv6_watch_sleep_pid"` 可中断轮询，退出钩子清理休眠子进程，`stop_ipv6_watch` 等待最多 5 秒并在超时后 `kill -9` 回收后再删 PID 文件 |
+| 上游 PR `#1399`：Tproxy 模式下若启用 `rp_filter=1` 与 `src_valid_mark=1`（如 WireGuard 环境），内核会将打标后的局域网流量误判为 martian source 丢弃 | 在 `scripts/starts/fw_start.sh` 仅对非纯净模式（`firewall_area != 4`）的 `Tproxy` 关闭可写 `/proc/sys/net/ipv4/conf/*/src_valid_mark` 与 `rp_filter`，严守纯净模式不改宿主机 sysctl 边界 |
+| 上游 PR `#1402`：`yamls/user.yaml` 中自定义 `ipv6: false` 不会从 `set.yaml` 去重，且原 `^$char` 匹配可能误删同前缀键 | `scripts/starts/clash_modify.sh` `merger_yaml()` 补入 `ipv6` 并收紧为 `^${char}[[:space:]]*:` / `^${char}:` 精确键匹配 |
+| 上游 PR `#1410`：小米万兆/7000 `snapshot_init.sh` `tproxyfix()` 直接注释 `sysctl` 导致 `/etc/init.d/qca-nss-ecm` 留下空 `if ... then ... fi` 语法错误 | 改为将 `qca-nss-ecm` 与 `/etc/sysctl.d/qca-nss-ecm.conf` 中的 `bridge-nf-call-ip*tables` 改写为 `=0`（并修复已被旧版误注释的行），保持脚本语法有效 |
+| 上游 PR `#1398`：从旧版升级的设备若 `/etc/passwd` 残留 6 字段 `shellcrash:x:0:7890:::`，Debian `util-linux su` 因空主目录报错 | `bfstart.sh` 精准迁移旧 6 字段记录为锁定 7 字段 `shellcrash:!:0:7890::/nonexistent:/bin/sh`（`init.sh` 同步采用），`shellcrash.procd` / `shellcrash.openrc` / `start_legacy.sh` 统一匹配 `^shellcrash:[x!]:0:7890:` |
+| 上游 PR `#1393`：非特权容器内 `tar` 还原构建者 UID 触发 `chown` 失败，且 `check_core.sh` 缺少 `TMPDIR`/`BINDIR` 兜底 | `sync_pkg.sh` 及全部工作流打包统一归零 `--owner=0 --group=0`；`set_config.sh` `apply_script_upgrade()` 与 `9_upgrade.sh` 按支持情况启用 `--no-same-owner`（同时保留严格 `tar` 退出码校验，绝不弱化完整性门禁）；`check_core.sh` 补齐 `TMPDIR`/`BINDIR` 默认回退 |
+| CI 核心构建工作流缺陷：`core_easy_update.yaml` 用 `SagerNet/sing-box` 最新版拼 `-reF1nd` 导致 `reF1nd` 滞后时找不到 tag，且单次内核更新未刷新 `bin/SHA256SUMS` | `core_easy_update.yaml` 对 `singboxr` 改为直接查询 `reF1nd/sing-box` tags 最新稳定版并附带 `GITHUB_TOKEN` 鉴权；`update_meta_core.yaml` 与 `update_singbox_core.yaml` 推送时同步刷新并 purge `bin/SHA256SUMS` |
+
+- 验证：新增 3 套回归（`test_fw_ipv6_watch_stop.sh`、`test_web_save.sh`、`test_upstream_pr_fixes.sh`），全量 **24 套**离线回归、OpenWrt 23.05.5 / Alpine 3.21 容器实测（含真实 `uclient-fetch` + `ucode` 面板流式大载荷保存与 BusyBox `ash` 信号/语法检查）与 `real_core_matrix.sh` 全部通过。
+

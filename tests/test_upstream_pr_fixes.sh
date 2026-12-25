@@ -199,5 +199,12 @@ EOF
     grep -q 'get_core_config && "\$CRASHDIR"/start.sh restart' "$ROOT/scripts/menus/task_cmd.sh" || exit 1
 ) && pass "PR#1387/#1400 regression lock (providers stale vars & task_cmd && chain)" || fail "PR#1387/#1400" "regression lock failed"
 
+# 7. sing-box >= 1.14.9-reF1nd: local_sub_convert passes ephemeral DNS stub during check without polluting final config.json
+(
+    grep -q '"tag": "dns_proxy"' "$ROOT/scripts/libs/local_sub_convert.sh" || exit 1
+    grep -q '"tag": "dns_proxy_server"' "$ROOT/scripts/libs/local_sub_convert.sh" || exit 1
+    grep -q 'CrashCore check -D "\$_verify_dir" -c "\$TMPDIR/config.json" -c "\$_verify_dns"' "$ROOT/scripts/libs/local_sub_convert.sh" || exit 1
+) && pass "sing-box >= 1.14.9-reF1nd ephemeral DNS stub validation in local_sub_convert.sh" || fail "singbox-1.14.9-check" "missing DNS stub check"
+
 printf 'upstream PR fixes suite: %d passed, %d failed\n' "$pass_count" "$fail_count"
 [ "$fail_count" -eq 0 ]

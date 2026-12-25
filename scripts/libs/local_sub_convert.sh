@@ -619,8 +619,35 @@ EOF
             ln -sf "$_bf" "$_verify_dir/${_bf##*/}" 2>/dev/null || true
         done
         ln -sf "$LOCAL_SUB_STAGE_DIR" "$_verify_dir/providers"
-        if ! "$TMPDIR"/CrashCore merge "$TMPDIR/config.json" -C "$TMPDIR/providers" || \
-           ! "$TMPDIR"/CrashCore check -D "$_verify_dir" -c "$TMPDIR/config.json"; then
+        _verify_dns="$TMPDIR/local_sub/verify_dns.json"
+        if ! "$TMPDIR"/CrashCore merge "$TMPDIR/config.json" -C "$TMPDIR/providers"; then
+            logger "本地转换生成的 Sing-Box 配置文件合并或校验失败！已保留原有配置与订阅缓存。" 31
+            rm -rf "$TMPDIR/config.json" "$TMPDIR/providers" "$TMPDIR/local_sub"
+            LOCAL_SUB_STAGE_DIR=""
+            return 1
+        fi
+        # sing-box >= 1.14.9 严格校验 route.rules[].server / domain_resolver 引用的 DNS 标签；
+        # 模板不含 dns 段（运行时由 singbox_modify.sh 生成 dns.json），预检时仅临时附带占位 DNS 标签，不写入最终配置。
+        _verify_rc=0
+        if grep -q '"dns"[[:space:]]*:' "$TMPDIR/config.json" 2>/dev/null; then
+            "$TMPDIR"/CrashCore check -D "$_verify_dir" -c "$TMPDIR/config.json" || _verify_rc=$?
+        else
+            cat >"$_verify_dns" <<'EOF'
+{
+  "dns": {
+    "servers": [
+      {"tag": "dns_proxy", "type": "local"},
+      {"tag": "dns_direct", "type": "local"},
+      {"tag": "dns_resolver", "type": "local"},
+      {"tag": "dns_proxy_server", "type": "local"},
+      {"tag": "dns_fakeip", "type": "fakeip", "inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18"}
+    ]
+  }
+}
+EOF
+            "$TMPDIR"/CrashCore check -D "$_verify_dir" -c "$TMPDIR/config.json" -c "$_verify_dns" || _verify_rc=$?
+        fi
+        if [ "$_verify_rc" -ne 0 ]; then
             logger "本地转换生成的 Sing-Box 配置文件合并或校验失败！已保留原有配置与订阅缓存。" 31
             rm -rf "$TMPDIR/config.json" "$TMPDIR/providers" "$TMPDIR/local_sub"
             LOCAL_SUB_STAGE_DIR=""
